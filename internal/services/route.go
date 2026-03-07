@@ -3,36 +3,47 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/yourusername/bus-tracking-platform/internal/models"
 )
 
+var (
+	ErrRouteNotFound = errors.New("route not found")
+	ErrStopNotFound  = errors.New("stop not found")
+)
+
+// ─── Request types ────────────────────────────────────────────────────────────
+
 type CreateRouteRequest struct {
-	Name        string      `json:"name"`
-	ShortCode   string      `json:"short_code"`
-	Description string      `json:"description"`
-	Color       string      `json:"color"`
-	Stops       []StopInput `json:"stops"`
+	Name        string `json:"name"        validate:"required"`
+	ShortCode   string `json:"short_code"  validate:"required"`
+	Description string `json:"description"`
+	Color       string `json:"color"`
 }
 
-type StopInput struct {
-	Name      string  `json:"name"`
-	Latitude  float64 `json:"latitude"`
-	Longitude float64 `json:"longitude"`
+type UpdateRouteRequest struct {
+	Name        string `json:"name"`
+	ShortCode   string `json:"short_code"`
+	Description string `json:"description"`
+	Color       string `json:"color"`
 }
+
+type CreateStopRequest struct {
+	Name        string  `json:"name"      validate:"required"`
+	Description string  `json:"description"`
+	Latitude    float64 `json:"latitude"  validate:"required"`
+	Longitude   float64 `json:"longitude" validate:"required"`
+}
+
+// ─── Route methods ────────────────────────────────────────────────────────────
 
 func (s *RouteService) CreateRoute(ctx context.Context, operatorID uuid.UUID, req *CreateRouteRequest) (*models.Route, error) {
-	// Validate
 	if req.Name == "" || req.ShortCode == "" {
 		return nil, errors.New("name and short_code are required")
 	}
 
-	if len(req.Stops) < 2 {
-		return nil, errors.New("route must have at least 2 stops")
-	}
-
-	// Create route
 	route := &models.Route{
 		ID:          uuid.New(),
 		OperatorID:  operatorID,
@@ -43,46 +54,10 @@ func (s *RouteService) CreateRoute(ctx context.Context, operatorID uuid.UUID, re
 		IsActive:    true,
 	}
 
-	if route.Color == "" {
-		route.Color = "#0066FF" // Default blue
-	}
-
 	if err := s.routeRepo.Create(ctx, route); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("creating route: %w", err)
 	}
-
-	// Create stops and link to route
-	for i, stopInput := range req.Stops {
-		stop := &models.Stop{
-			ID:        uuid.New(),
-			Name:      stopInput.Name,
-			Latitude:  stopInput.Latitude,
-			Longitude: stopInput.Longitude,
-		}
-
-		if err := s.stopRepo.Create(ctx, stop); err != nil {
-			return nil, err
-		}
-
-		// Link stop to route
-		routeStop := &models.RouteStop{
-			ID:           uuid.New(),
-			RouteID:      route.ID,
-			StopID:       stop.ID,
-			StopSequence: i + 1,
-		}
-
-		// Insert route_stop (we'll add this method)
-		if err := s.createRouteStop(ctx, routeStop); err != nil {
-			return nil, err
-		}
-	}
-
 	return route, nil
-}
-
-func (s *RouteService) createRouteStop(ctx context.Context, routeStop *models.RouteStop) error {
-	return s.routeRepo.CreateRouteStop(ctx, routeStop)
 }
 
 func (s *RouteService) GetAllRoutes(ctx context.Context) ([]*models.Route, error) {
@@ -90,5 +65,84 @@ func (s *RouteService) GetAllRoutes(ctx context.Context) ([]*models.Route, error
 }
 
 func (s *RouteService) GetRouteByID(ctx context.Context, id uuid.UUID) (*models.Route, error) {
-	return s.routeRepo.GetByID(ctx, id)
+	route, err := s.routeRepo.GetByID(ctx, id)
+	if err != nil {
+		return nil, ErrRouteNotFound
+	}
+	return route, nil
+}
+
+func (s *RouteService) UpdateRoute(ctx context.Context, id, operatorID uuid.UUID, req *UpdateRouteRequest) (*models.Route, error) {
+	route, err := s.routeRepo.GetByID(ctx, id)
+	if err != nil {
+		return nil, ErrRouteNotFound
+	}
+	if route.OperatorID != operatorID {
+		return nil, ErrRouteNotOwned
+	}
+
+	if req.Name != "" {
+		route.Name = req.Name
+	}
+	if req.ShortCode != "" {
+		route.ShortCode = req.ShortCode
+	}
+	if req.Description != "" {
+		route.Description = req.Description
+	}
+	if req.Color != "" {
+		route.Color = req.Color
+	}
+
+	if err := s.routeRepo.Update(ctx, route); err != nil {
+		return nil, fmt.Errorf("updating route: %w", err)
+	}
+	return route, nil
+}
+
+func (s *RouteService) DeleteRoute(ctx context.Context, id, operatorID uuid.UUID) error {
+	route, err := s.routeRepo.GetByID(ctx, id)
+	if err != nil {
+		return ErrRouteNotFound
+	}
+	if route.OperatorID != operatorID {
+		return ErrRouteNotOwned
+	}
+	return s.routeRepo.Delete(ctx, id)
+}
+
+// ─── Stop methods ─────────────────────────────────────────────────────────────
+
+func (s *RouteService) GetAllStops(ctx context.Context) ([]*models.Stop, error) {
+	return s.stopRepo.GetAll(ctx)
+}
+
+func (s *RouteService) GetStopByID(ctx context.Context, id uuid.UUID) (*models.Stop, error) {
+	stop, err := s.stopRepo.GetByID(ctx, id)
+	if err != nil {
+		return nil, ErrStopNotFound
+	}
+	return stop, nil
+}
+
+func (s *RouteService) CreateStop(ctx context.Context, req *CreateStopRequest) (*models.Stop, error) {
+	if req.Name == "" {
+		return nil, errors.New("name is required")
+	}
+	if req.Latitude == 0 || req.Longitude == 0 {
+		return nil, errors.New("latitude and longitude are required")
+	}
+
+	stop := &models.Stop{
+		ID:          uuid.New(),
+		Name:        req.Name,
+		Description: req.Description,
+		Latitude:    req.Latitude,
+		Longitude:   req.Longitude,
+	}
+
+	if err := s.stopRepo.Create(ctx, stop); err != nil {
+		return nil, fmt.Errorf("creating stop: %w", err)
+	}
+	return stop, nil
 }

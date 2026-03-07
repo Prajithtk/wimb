@@ -10,28 +10,38 @@ import (
 type Services struct {
 	Auth     *AuthService
 	Route    *RouteService
+	Bus      *BusService
 	Trip     *TripService
 	Location *LocationService
 }
 
-func NewServices(repos *repository.Repositories, redis *redis.Client, hub *websocket.Hub, cfg *config.Config) *Services {
+func NewServices(
+	repos *repository.Repositories,
+	redisClient *redis.Client,
+	hub *websocket.Hub,
+	cfg *config.Config,
+) *Services {
 	return &Services{
-		Auth:     NewAuthService(repos.User, repos.Operator),  // Add repos.Operator
+		Auth:     NewAuthService(repos.User, repos.Operator),
 		Route:    NewRouteService(repos.Route, repos.Stop),
-		Trip:     NewTripService(repos.Trip),
-		Location: NewLocationService(repos.GPS, redis, hub, cfg),
+		Bus:      NewBusService(repos.Bus),
+		Trip:     NewTripService(repos.Trip, repos.Bus, repos.Route),
+		Location: NewLocationService(repos.GPS, redisClient, hub, cfg),
 	}
 }
 
 type AuthService struct {
 	userRepo     repository.UserRepository
-	operatorRepo repository.OperatorRepository  // Add this
+	operatorRepo repository.OperatorRepository
 }
 
-func NewAuthService(userRepo repository.UserRepository, operatorRepo repository.OperatorRepository) *AuthService {
+func NewAuthService(
+	userRepo repository.UserRepository,
+	operatorRepo repository.OperatorRepository,
+) *AuthService {
 	return &AuthService{
 		userRepo:     userRepo,
-		operatorRepo: operatorRepo,  // Add this
+		operatorRepo: operatorRepo,
 	}
 }
 
@@ -40,19 +50,40 @@ type RouteService struct {
 	stopRepo  repository.StopRepository
 }
 
-func NewRouteService(routeRepo repository.RouteRepository, stopRepo repository.StopRepository) *RouteService {
+func NewRouteService(
+	routeRepo repository.RouteRepository,
+	stopRepo repository.StopRepository,
+) *RouteService {
 	return &RouteService{
 		routeRepo: routeRepo,
 		stopRepo:  stopRepo,
 	}
 }
 
-type TripService struct {
-	tripRepo repository.TripRepository
+type BusService struct {
+	busRepo repository.BusRepository
 }
 
-func NewTripService(tripRepo repository.TripRepository) *TripService {
-	return &TripService{tripRepo: tripRepo}
+func NewBusService(busRepo repository.BusRepository) *BusService {
+	return &BusService{busRepo: busRepo}
+}
+
+type TripService struct {
+	tripRepo  repository.TripRepository
+	busRepo   repository.BusRepository
+	routeRepo repository.RouteRepository
+}
+
+func NewTripService(
+	tripRepo repository.TripRepository,
+	busRepo repository.BusRepository,
+	routeRepo repository.RouteRepository,
+) *TripService {
+	return &TripService{
+		tripRepo:  tripRepo,
+		busRepo:   busRepo,
+		routeRepo: routeRepo,
+	}
 }
 
 type LocationService struct {
@@ -62,10 +93,15 @@ type LocationService struct {
 	cfg     *config.Config
 }
 
-func NewLocationService(gpsRepo repository.GPSRepository, redis *redis.Client, hub *websocket.Hub, cfg *config.Config) *LocationService {
+func NewLocationService(
+	gpsRepo repository.GPSRepository,
+	redisClient *redis.Client,
+	hub *websocket.Hub,
+	cfg *config.Config,
+) *LocationService {
 	return &LocationService{
 		gpsRepo: gpsRepo,
-		redis:   redis,
+		redis:   redisClient,
 		hub:     hub,
 		cfg:     cfg,
 	}
