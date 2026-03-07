@@ -1,0 +1,46 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgis/postgis:15-3.3
+    container_name: bus_tracker_postgres
+    restart: unless-stopped  # ← Auto-Start Containers
+    environment:
+      POSTGRES_USER: bustrack
+      POSTGRES_PASSWORD: bustrack_dev_pass
+      POSTGRES_DB: bus_tracker
+    ports:
+      - "5434:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bustrack"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - bus_tracker_network
+
+  redis:
+    image: redis:7-alpine
+    container_name: bus_tracker_redis
+    restart: unless-stopped  # ← Add this line
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - bus_tracker_network
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  bus_tracker_network:
+    driver: bridge
