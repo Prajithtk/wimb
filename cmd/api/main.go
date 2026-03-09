@@ -186,13 +186,15 @@ func setupRoutes(app *fiber.App, h *handlers.Handlers, jwtManager *auth.JWTManag
 
 	// ── Trips ──────────────────────────────────────────────────────────────────
 	trips := api.Group("/trips", authMiddleware.Protected())
-	trips.Get("/active", h.GetActiveTrips)                                                    // all roles
-	trips.Get("/my", authMiddleware.RequireRole("driver"), h.GetMyTrips)                      // driver: my assigned trips
-	trips.Get("/:id", h.GetTrip)                                                              // all roles
-	trips.Post("/", authMiddleware.RequireRole("operator", "admin"), h.CreateTrip)            // operator schedules trip
-	trips.Put("/:id/start", authMiddleware.RequireRole("driver"), h.StartTrip)                // driver starts trip
-	trips.Put("/:id/end", authMiddleware.RequireRole("driver"), h.EndTrip)                    // driver ends trip
-	trips.Delete("/:id", authMiddleware.RequireRole("operator", "admin"), h.CancelTrip)       // operator cancels trip
+	trips.Get("/active", h.GetActiveTrips)                               // all roles
+	trips.Get("/my", authMiddleware.RequireRole("driver"), h.GetMyTrips) // driver: my assigned trips
+	trips.Get("/:id", h.GetTrip)                                         // all roles
+	trips.Get("/:id/location", h.GetLatestLocation)
+	trips.Get("/:id/trail", h.GetLocationTrail)
+	trips.Post("/", authMiddleware.RequireRole("operator", "admin"), h.CreateTrip)      // operator schedules trip
+	trips.Put("/:id/start", authMiddleware.RequireRole("driver"), h.StartTrip)          // driver starts trip
+	trips.Put("/:id/end", authMiddleware.RequireRole("driver"), h.EndTrip)              // driver ends trip
+	trips.Delete("/:id", authMiddleware.RequireRole("operator", "admin"), h.CancelTrip) // operator cancels trip
 
 	// ── WebSockets ─────────────────────────────────────────────────────────────
 	api.Get("/ws/driver/:trip_id", fiberWebsocket.New(h.DriverWebSocket))

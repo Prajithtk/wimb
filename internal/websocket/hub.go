@@ -253,3 +253,11 @@ func (h *Hub) GetStats() map[string]interface{} {
 		"active_trips":      len(h.tripClients),
 	}
 }
+
+func (h *Hub) RegisterClient(client *Client) {
+	h.register <- client
+}
+
+func (h *Hub) UnregisterClient(client *Client) {
+	h.unregister <- client
+}

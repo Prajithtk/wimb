@@ -6,6 +6,7 @@
 main
 *.test
 *.out
+notes
 
 go.work
 

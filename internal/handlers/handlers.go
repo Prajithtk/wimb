@@ -1,6 +1,10 @@
 package handlers
 
 import (
+	"context"
+	"encoding/json"
+	"time"
+
 	"github.com/gofiber/fiber/v2"
 	fiberws "github.com/gofiber/websocket/v2"
 	"github.com/google/uuid"
@@ -26,8 +30,6 @@ func NewHandlers(services *services.Services, jwtManager *auth.JWTManager, wsHub
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-// operatorIDFromCtx extracts the authenticated user's operator_id.
-// Returns an error response and false if the user is not linked to an operator.
 func (h *Handlers) operatorIDFromCtx(c *fiber.Ctx) (uuid.UUID, bool) {
 	userID, ok := c.Locals("user_id").(uuid.UUID)
 	if !ok {
@@ -49,7 +51,6 @@ func (h *Handlers) operatorIDFromCtx(c *fiber.Ctx) (uuid.UUID, bool) {
 	return *user.OperatorID, true
 }
 
-// parseUUIDParam parses a named URL param as a UUID, returning an error response on failure.
 func parseUUIDParam(c *fiber.Ctx, param string) (uuid.UUID, error) {
 	id, err := uuid.Parse(c.Params(param))
 	if err != nil {
@@ -149,7 +150,6 @@ func (h *Handlers) GetRoute(c *fiber.Ctx) error {
 	if err != nil {
 		return nil
 	}
-
 	route, err := h.services.Route.GetRouteByID(c.Context(), id)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Route not found"})
@@ -230,7 +230,6 @@ func (h *Handlers) GetStop(c *fiber.Ctx) error {
 	if err != nil {
 		return nil
 	}
-
 	stop, err := h.services.Route.GetStopByID(c.Context(), id)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Stop not found"})
@@ -258,7 +257,6 @@ func (h *Handlers) GetBuses(c *fiber.Ctx) error {
 	if !ok {
 		return nil
 	}
-
 	buses, err := h.services.Bus.GetBusesByOperator(c.Context(), operatorID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch buses"})
@@ -271,7 +269,6 @@ func (h *Handlers) GetBus(c *fiber.Ctx) error {
 	if err != nil {
 		return nil
 	}
-
 	bus, err := h.services.Bus.GetBusByID(c.Context(), id)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Bus not found"})
@@ -352,7 +349,6 @@ func (h *Handlers) GetTrip(c *fiber.Ctx) error {
 	if err != nil {
 		return nil
 	}
-
 	trip, err := h.services.Trip.GetTrip(c.Context(), id)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Trip not found"})
@@ -384,13 +380,11 @@ func (h *Handlers) CreateTrip(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(trip)
 }
 
-// GetMyTrips returns all trips for the authenticated driver.
 func (h *Handlers) GetMyTrips(c *fiber.Ctx) error {
 	driverID, ok := c.Locals("user_id").(uuid.UUID)
 	if !ok {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Invalid user authentication"})
 	}
-
 	trips, err := h.services.Trip.GetMyTrips(c.Context(), driverID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch trips"})
@@ -398,7 +392,6 @@ func (h *Handlers) GetMyTrips(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"trips": trips})
 }
 
-// StartTrip transitions a scheduled trip to in_progress. Driver only.
 func (h *Handlers) StartTrip(c *fiber.Ctx) error {
 	tripID, err := parseUUIDParam(c, "id")
 	if err != nil {
@@ -417,7 +410,6 @@ func (h *Handlers) StartTrip(c *fiber.Ctx) error {
 	return c.JSON(trip)
 }
 
-// EndTrip transitions an in_progress trip to completed. Driver only.
 func (h *Handlers) EndTrip(c *fiber.Ctx) error {
 	tripID, err := parseUUIDParam(c, "id")
 	if err != nil {
@@ -436,7 +428,6 @@ func (h *Handlers) EndTrip(c *fiber.Ctx) error {
 	return c.JSON(trip)
 }
 
-// CancelTrip cancels a trip. Operator only.
 func (h *Handlers) CancelTrip(c *fiber.Ctx) error {
 	tripID, err := parseUUIDParam(c, "id")
 	if err != nil {
@@ -454,32 +445,150 @@ func (h *Handlers) CancelTrip(c *fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+// ─── GPS (REST) ───────────────────────────────────────────────────────────────
+
+// GetLatestLocation returns the cached latest location for a trip.
+func (h *Handlers) GetLatestLocation(c *fiber.Ctx) error {
+	tripID, err := parseUUIDParam(c, "id")
+	if err != nil {
+		return nil
+	}
+	loc, err := h.services.Location.GetLatestLocation(c.Context(), tripID)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "No location data found"})
+	}
+	return c.JSON(loc)
+}
+
+// GetLocationTrail returns the last 100 GPS points for a trip.
+func (h *Handlers) GetLocationTrail(c *fiber.Ctx) error {
+	tripID, err := parseUUIDParam(c, "id")
+	if err != nil {
+		return nil
+	}
+	locations, err := h.services.Location.GetLocationTrail(c.Context(), tripID, 100)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch trail"})
+	}
+	return c.JSON(fiber.Map{"locations": locations})
+}
+
 // ─── WebSocket ────────────────────────────────────────────────────────────────
 
+// DriverWebSocket handles the driver's GPS stream.
+// URL: /api/v1/ws/driver/:trip_id?token=<jwt>
 func (h *Handlers) DriverWebSocket(c *fiberws.Conn) {
 	defer c.Close()
 
+	tripID, err := uuid.Parse(c.Params("trip_id"))
+	if err != nil {
+		writeWSError(c, "Invalid trip_id")
+		return
+	}
+
+	// WebSocket auth via query param (browsers can't send WS headers)
+	token := c.Query("token")
+	if token == "" {
+		writeWSError(c, "Missing token")
+		return
+	}
+
+	claims, err := h.jwtManager.ValidateToken(token)
+	if err != nil {
+		writeWSError(c, "Invalid token")
+		return
+	}
+
+	if claims.Role != models.RoleDriver {
+		writeWSError(c, "Only drivers can connect to this endpoint")
+		return
+	}
+
+	client := &websocket.Client{
+		ID:     uuid.New(),
+		UserID: claims.UserID,
+		Role:   claims.Role,
+		TripID: &tripID,
+		Conn:   websocket.NewConnection(c),
+		Send:   make(chan []byte, 256),
+		Hub:    h.wsHub,
+	}
+
+	h.wsHub.RegisterClient(client)
+	defer h.wsHub.UnregisterClient(client)
+
+	go client.WritePump()
+
+	ctx := context.Background()
+
 	for {
-		_, msg, err := c.ReadMessage()
-		if err != nil {
+		var update models.GPSUpdate
+		if err := c.ReadJSON(&update); err != nil {
 			break
 		}
-		if err := c.WriteMessage(fiberws.TextMessage, msg); err != nil {
-			break
+
+		update.TripID = tripID
+		if update.Timestamp.IsZero() {
+			update.Timestamp = time.Now()
+		}
+
+		if err := h.services.Location.ProcessGPSUpdate(ctx, tripID, &update); err != nil {
+			writeWSError(c, err.Error())
 		}
 	}
 }
 
+// PassengerWebSocket handles passenger subscriptions to a route's live updates.
+// URL: /api/v1/ws/passenger/:route_id?token=<jwt>
 func (h *Handlers) PassengerWebSocket(c *fiberws.Conn) {
 	defer c.Close()
 
-	for {
-		_, msg, err := c.ReadMessage()
-		if err != nil {
-			break
-		}
-		if err := c.WriteMessage(fiberws.TextMessage, msg); err != nil {
-			break
-		}
+	routeID, err := uuid.Parse(c.Params("route_id"))
+	if err != nil {
+		writeWSError(c, "Invalid route_id")
+		return
 	}
+
+	token := c.Query("token")
+	if token == "" {
+		writeWSError(c, "Missing token")
+		return
+	}
+
+	if _, err := h.jwtManager.ValidateToken(token); err != nil {
+		writeWSError(c, "Invalid token")
+		return
+	}
+
+	client := &websocket.Client{
+		ID:       uuid.New(),
+		Role:     models.RolePassenger,
+		RouteIDs: []uuid.UUID{routeID},
+		Conn:     websocket.NewConnection(c),
+		Send:     make(chan []byte, 256),
+		Hub:      h.wsHub,
+	}
+
+	h.wsHub.RegisterClient(client)
+	defer h.wsHub.UnregisterClient(client)
+
+	// Send welcome confirmation
+	welcomeMsg, _ := json.Marshal(models.WSMessage{
+		Type:      models.WSTypeTripUpdate,
+		Data:      fiber.Map{"subscribed": true, "route_id": routeID},
+		Timestamp: time.Now(),
+	})
+	c.WriteMessage(fiberws.TextMessage, welcomeMsg)
+
+	// WritePump sends outgoing broadcasts; blocks until connection closes
+	client.WritePump()
+}
+
+func writeWSError(c *fiberws.Conn, message string) {
+	msg, _ := json.Marshal(models.WSMessage{
+		Type:      models.WSTypeError,
+		Data:      fiber.Map{"error": message},
+		Timestamp: time.Now(),
+	})
+	c.WriteMessage(fiberws.TextMessage, msg)
 }
