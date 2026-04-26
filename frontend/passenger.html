@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Live Bus Tracker</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=DM+Sans:wght@300;400;500;600&display=swap');
+
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --border: #21262d;
+    --accent: #58a6ff;
+    --green: #3fb950;
+    --orange: #f78166;
+    --yellow: #e3b341;
+    --text: #c9d1d9;
+    --muted: #6e7681;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0.75rem 1.25rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+    z-index: 1000;
+  }
+
+  .logo {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: var(--accent);
+  }
+
+  .header-right { display: flex; align-items: center; gap: 1rem; }
+
+  .pill {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    padding: 0.3rem 0.7rem;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  .dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: var(--muted);
+    transition: all 0.3s;
+  }
+  .dot.live { background: var(--green); box-shadow: 0 0 6px var(--green); animation: blink 1.5s infinite; }
+  .dot.error { background: var(--orange); }
+
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+  .layout {
+    flex: 1;
+    display: flex;
+    overflow: hidden;
+  }
+
+  /* Sidebar */
+  .sidebar {
+    width: 300px;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .sidebar-section {
+    padding: 1rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .section-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.62rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 0.75rem;
+  }
+
+  input {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.5rem 0.7rem;
+    color: var(--text);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    outline: none;
+    margin-bottom: 0.5rem;
+    transition: border-color 0.2s;
+  }
+  input:focus { border-color: var(--accent); }
+
+  button {
+    width: 100%;
+    padding: 0.6rem;
+    border-radius: 6px;
+    border: none;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .btn-primary { background: var(--accent); color: #000; }
+  .btn-primary:hover { filter: brightness(1.15); }
+  .btn-primary:disabled { opacity: 0.3; cursor: not-allowed; }
+  .btn-danger { background: transparent; border: 1px solid var(--orange); color: var(--orange); margin-top: 0.4rem; }
+  .btn-danger:hover { background: var(--orange); color: #fff; }
+  .btn-danger:disabled { opacity: 0.3; cursor: not-allowed; }
+
+  /* Bus info panel */
+  .bus-info { flex: 1; overflow-y: auto; padding: 1rem; }
+
+  .info-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+  }
+
+  .info-tile {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.75rem 0.6rem;
+    text-align: center;
+  }
+
+  .info-tile-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.58rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    margin-bottom: 0.3rem;
+  }
+
+  .info-tile-value {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: var(--accent);
+  }
+
+  .info-tile-value.green { color: var(--green); }
+  .info-tile-value.orange { color: var(--orange); }
+  .info-tile-value.yellow { color: var(--yellow); }
+
+  /* Stop events */
+  .events-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    max-height: 200px;
+    overflow-y: auto;
+  }
+
+  .event-item {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.5rem 0.7rem;
+    font-size: 0.75rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    animation: slideIn 0.3s ease;
+  }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateX(-10px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  .event-badge {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.6rem;
+    padding: 0.15rem 0.4rem;
+    border-radius: 4px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .badge-approaching { background: rgba(227,179,65,0.2); color: var(--yellow); }
+  .badge-arrived { background: rgba(63,185,80,0.2); color: var(--green); }
+  .badge-departed { background: rgba(110,118,129,0.15); color: var(--muted); }
+
+  .event-text { color: var(--text); flex: 1; }
+  .event-time { color: var(--muted); font-size: 0.65rem; font-family: 'JetBrains Mono', monospace; }
+
+  .empty-state {
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.75rem;
+    padding: 1rem;
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  /* Map */
+  #map {
+    flex: 1;
+    background: #0d1117;
+  }
+
+  /* Leaflet dark overrides */
+  .leaflet-tile-pane { filter: brightness(0.7) saturate(0.8); }
+  .leaflet-popup-content-wrapper {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+  }
+  .leaflet-popup-tip { background: var(--surface); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">BUS//TRACK PASSENGER</div>
+  <div class="header-right">
+    <div class="pill">
+      <div class="dot" id="wsDot"></div>
+      <span id="wsStatus">DISCONNECTED</span>
+    </div>
+    <div class="pill" id="updatePill" style="display:none">
+      <div class="dot live"></div>
+      <span id="updateTime">--</span>
+    </div>
+  </div>
+</header>
+
+<div class="layout">
+  <!-- Sidebar -->
+  <div class="sidebar">
+    <div class="sidebar-section">
+      <div class="section-label">Connect to Route</div>
+      <input id="routeId" placeholder="Route UUID"/>
+      <input id="token" placeholder="Your access token"/>
+      <button class="btn-primary" id="btnConnect" onclick="connect()">SUBSCRIBE</button>
+      <button class="btn-danger" id="btnDisconnect" onclick="disconnect()" disabled>UNSUBSCRIBE</button>
+    </div>
+
+    <div class="bus-info">
+      <div class="section-label">Live Bus Data</div>
+      <div class="info-grid">
+        <div class="info-tile">
+          <div class="info-tile-label">Latitude</div>
+          <div class="info-tile-value" id="dispLat" style="font-size:0.85rem">--</div>
+        </div>
+        <div class="info-tile">
+          <div class="info-tile-label">Longitude</div>
+          <div class="info-tile-value" id="dispLng" style="font-size:0.85rem">--</div>
+        </div>
+        <div class="info-tile">
+          <div class="info-tile-label">Speed</div>
+          <div class="info-tile-value green" id="dispSpeed">--</div>
+        </div>
+        <div class="info-tile">
+          <div class="info-tile-label">Heading °</div>
+          <div class="info-tile-value yellow" id="dispHeading">--</div>
+        </div>
+        <div class="info-tile" style="grid-column:1/-1">
+          <div class="info-tile-label">Next Stop ETA</div>
+          <div class="info-tile-value orange" id="dispETA">--</div>
+        </div>
+      </div>
+
+      <div class="section-label" style="margin-top:0.5rem">Stop Events</div>
+      <div class="events-list" id="eventsList">
+        <div class="empty-state">Waiting for bus data...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Map -->
+  <div id="map"></div>
+</div>
+
+<script>
+  // Init map centered on Thiruvananthapuram
+  const map = L.map('map', { zoomControl: false }).setView([8.5241, 76.9366], 14);
+  L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap contributors'
+  }).addTo(map);
+
+  // Bus marker
+  const busIcon = L.divIcon({
+    html: `<div style="
+      width:36px;height:36px;
+      background:#58a6ff;
+      border:3px solid #fff;
+      border-radius:50% 50% 50% 0;
+      transform:rotate(-45deg);
+      box-shadow:0 2px 12px rgba(88,166,255,0.6);
+    "></div>`,
+    iconSize: [36, 36],
+    iconAnchor: [18, 36],
+    className: ''
+  });
+
+  let busMarker = null;
+  let routePath = L.polyline([], { color: '#58a6ff', weight: 3, opacity: 0.6 }).addTo(map);
+  let ws = null;
+  let firstLocation = true;
+
+  function connect() {
+    const routeId = document.getElementById('routeId').value.trim();
+    const token = document.getElementById('token').value.trim();
+
+    if (!routeId || !token) {
+      alert('Route ID and token are required');
+      return;
+    }
+
+    const url = `ws://localhost:8080/api/v1/ws/passenger/${routeId}?token=${token}`;
+
+    ws = new WebSocket(url);
+
+    ws.onopen = () => {
+      setWsStatus('connected');
+      document.getElementById('btnConnect').disabled = true;
+      document.getElementById('btnDisconnect').disabled = false;
+    };
+
+    ws.onmessage = (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        handleMessage(msg);
+      } catch (err) {
+        console.error('Parse error:', err);
+      }
+    };
+
+    ws.onerror = () => setWsStatus('error');
+    ws.onclose = () => {
+      setWsStatus('disconnected');
+      document.getElementById('btnConnect').disabled = false;
+      document.getElementById('btnDisconnect').disabled = true;
+    };
+  }
+
+  function disconnect() {
+    if (ws) ws.close();
+  }
+
+  function handleMessage(msg) {
+    if (msg.type === 'ping') return;
+
+    if (msg.type === 'trip_update' && msg.data) {
+      const d = msg.data;
+
+      // Skip welcome message (no lat/lng)
+      if (!d.latitude) return;
+
+      // Update info tiles
+      document.getElementById('dispLat').textContent = d.latitude.toFixed(5);
+      document.getElementById('dispLng').textContent = d.longitude.toFixed(5);
+      document.getElementById('dispSpeed').textContent = d.speed ? d.speed.toFixed(1) + ' km/h' : '0 km/h';
+      document.getElementById('dispHeading').textContent = d.heading ? d.heading.toFixed(0) + '°' : '--';
+
+      if (d.next_stop_eta) {
+        const mins = Math.floor(d.next_stop_eta / 60);
+        const secs = d.next_stop_eta % 60;
+        document.getElementById('dispETA').textContent =
+          mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+      } else {
+        document.getElementById('dispETA').textContent = '--';
+      }
+
+      // Update update time pill
+      document.getElementById('updatePill').style.display = 'flex';
+      document.getElementById('updateTime').textContent =
+        new Date().toLocaleTimeString('en', { hour12: false });
+
+      // Move bus marker on map
+      const latLng = [d.latitude, d.longitude];
+      if (!busMarker) {
+        busMarker = L.marker(latLng, { icon: busIcon })
+          .addTo(map)
+          .bindPopup(`<b>Bus</b><br>Speed: ${(d.speed||0).toFixed(1)} km/h`);
+      } else {
+        busMarker.setLatLng(latLng);
+        busMarker.setPopupContent(`<b>Bus</b><br>Speed: ${(d.speed||0).toFixed(1)} km/h<br>Heading: ${(d.heading||0).toFixed(0)}°`);
+      }
+
+      // Draw trail
+      routePath.addLatLng(latLng);
+
+      // Auto-pan to bus on first location
+      if (firstLocation) {
+        map.setView(latLng, 15);
+        firstLocation = false;
+      }
+    }
+
+    if (msg.type === 'stop_update' && msg.data) {
+      addStopEvent(msg.data);
+    }
+  }
+
+  function addStopEvent(data) {
+    const list = document.getElementById('eventsList');
+
+    // Remove empty state
+    const empty = list.querySelector('.empty-state');
+    if (empty) empty.remove();
+
+    const badges = {
+      approaching: '<span class="event-badge badge-approaching">APPROACHING</span>',
+      arrived: '<span class="event-badge badge-arrived">ARRIVED</span>',
+      departed: '<span class="event-badge badge-departed">DEPARTED</span>',
+    };
+
+    const badge = badges[data.status] || '';
+    const etaText = data.eta_secs
+      ? ` · ETA ${Math.round(data.eta_secs)}s`
+      : '';
+
+    const item = document.createElement('div');
+    item.className = 'event-item';
+    item.innerHTML = `
+      ${badge}
+      <span class="event-text">${data.stop_name || 'Stop'}${etaText}</span>
+      <span class="event-time">${new Date().toLocaleTimeString('en', {hour12:false})}</span>
+    `;
+
+    list.insertBefore(item, list.firstChild);
+
+    // Keep max 20 events
+    while (list.children.length > 20) list.removeChild(list.lastChild);
+
+    // Add stop marker on map
+    if (data.latitude && data.longitude) {
+      L.circleMarker([data.latitude, data.longitude], {
+        radius: 8,
+        fillColor: data.status === 'arrived' ? '#3fb950' : '#e3b341',
+        color: '#fff',
+        weight: 2,
+        fillOpacity: 0.9
+      }).addTo(map).bindPopup(`<b>${data.stop_name}</b><br>${data.status.toUpperCase()}`);
+    }
+  }
+
+  function setWsStatus(state) {
+    const dot = document.getElementById('wsDot');
+    const text = document.getElementById('wsStatus');
+    dot.className = 'dot ' + (state === 'connected' ? 'live' : state === 'error' ? 'error' : '');
+    text.textContent = state.toUpperCase();
+  }
+</script>
+</body>
+</html>

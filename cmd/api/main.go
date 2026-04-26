@@ -76,7 +76,7 @@ func main() {
 		AllowMethods: "GET, POST, PUT, DELETE, OPTIONS",
 	}))
 
-	h := handlers.NewHandlers(svc, jwtManager, wsHub)
+	h := handlers.NewHandlers(svc, jwtManager, wsHub, repos)
 
 	setupRoutes(app, h, jwtManager)
 
@@ -166,6 +166,8 @@ func setupRoutes(app *fiber.App, h *handlers.Handlers, jwtManager *auth.JWTManag
 	routes := api.Group("/routes", authMiddleware.Protected())
 	routes.Get("/", h.GetRoutes)
 	routes.Get("/:id", h.GetRoute)
+	routes.Get("/:id/stops", h.GetRouteStops)
+	routes.Post("/:id/stops", authMiddleware.RequireRole("operator", "admin"), h.AddRouteStop)
 	routes.Post("/", authMiddleware.RequireRole("operator", "admin"), h.CreateRoute)
 	routes.Put("/:id", authMiddleware.RequireRole("operator", "admin"), h.UpdateRoute)
 	routes.Delete("/:id", authMiddleware.RequireRole("operator", "admin"), h.DeleteRoute)
@@ -186,15 +188,40 @@ func setupRoutes(app *fiber.App, h *handlers.Handlers, jwtManager *auth.JWTManag
 
 	// ── Trips ──────────────────────────────────────────────────────────────────
 	trips := api.Group("/trips", authMiddleware.Protected())
-	trips.Get("/active", h.GetActiveTrips)                               // all roles
+	trips.Get("/", authMiddleware.RequireRole("operator", "admin"), h.GetTrips)
+	trips.Get("/active", h.GetActiveTrips)                               // all roles🚀
 	trips.Get("/my", authMiddleware.RequireRole("driver"), h.GetMyTrips) // driver: my assigned trips
-	trips.Get("/:id", h.GetTrip)                                         // all roles
+	trips.Get("/:id", h.GetTrip)                                         // all roles🚀
 	trips.Get("/:id/location", h.GetLatestLocation)
 	trips.Get("/:id/trail", h.GetLocationTrail)
-	trips.Post("/", authMiddleware.RequireRole("operator", "admin"), h.CreateTrip)      // operator schedules trip
+	trips.Get("/:id/stops", h.GetStopStatuses)
+	trips.Post("/", authMiddleware.RequireRole("operator", "admin"), h.CreateTrip)      // operator schedules trip🚀
 	trips.Put("/:id/start", authMiddleware.RequireRole("driver"), h.StartTrip)          // driver starts trip
 	trips.Put("/:id/end", authMiddleware.RequireRole("driver"), h.EndTrip)              // driver ends trip
 	trips.Delete("/:id", authMiddleware.RequireRole("operator", "admin"), h.CancelTrip) // operator cancels trip
+
+	// ── Passenger routes (JWT required, passenger role) ───────────────────────────
+	passengers := api.Group("/passengers", authMiddleware.Protected())
+	passengers.Get("/me", h.GetPassengerProfile)
+	passengers.Put("/me", h.UpdatePassengerProfile)
+	passengers.Get("/favorites", h.GetFavoriteRoutes)
+	passengers.Post("/favorites", h.AddFavoriteRoute)
+	passengers.Delete("/favorites/:route_id", h.RemoveFavoriteRoute)
+	passengers.Get("/nearby-stops", h.GetNearbyStops)
+
+	// ── Public routes (no auth required) ─────────────────────────────────────────
+	// Passengers and anonymous users can browse routes, stops, and live locations
+	// without creating an account. These reuse the exact same handler functions —
+	// just no auth middleware is applied.
+	public := api.Group("/public")
+	public.Get("/routes", h.GetRoutes)
+	public.Get("/routes/:id", h.GetRoute)
+	public.Get("/routes/:id/stops", h.GetRouteStops)
+	public.Get("/stops", h.GetStops)
+	public.Get("/stops/:id", h.GetStop)
+	public.Get("/trips/active", h.GetActiveTrips)
+	public.Get("/trips/:id/location", h.GetLatestLocation)
+	public.Get("/routes/:id/trips", h.GetTripsByRoute)
 
 	// ── WebSockets ─────────────────────────────────────────────────────────────
 	api.Get("/ws/driver/:trip_id", fiberWebsocket.New(h.DriverWebSocket))

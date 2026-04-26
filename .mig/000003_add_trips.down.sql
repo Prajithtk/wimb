@@ -1,0 +1,4 @@
+DROP TABLE IF EXISTS trip_stop_statuses;
+DROP TABLE IF EXISTS gps_locations;
+DROP TABLE IF EXISTS trips;
+DROP TABLE IF EXISTS buses;

@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Driver Console</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Space+Grotesk:wght@300;400;600&display=swap');
+
+  :root {
+    --bg: #0a0e13;
+    --surface: #111620;
+    --border: #1e2a38;
+    --accent: #00d4aa;
+    --accent2: #ff6b35;
+    --warn: #ffd166;
+    --text: #e2e8f0;
+    --muted: #64748b;
+    --green: #00d4aa;
+    --red: #ff4757;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Space Grotesk', sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 1rem 1.5rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .logo {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--accent);
+    letter-spacing: 0.1em;
+  }
+
+  .logo span { color: var(--muted); }
+
+  .status-pill {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    padding: 0.35rem 0.75rem;
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  .status-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--muted);
+    transition: background 0.3s;
+  }
+
+  .status-dot.connected { background: var(--green); box-shadow: 0 0 8px var(--green); animation: pulse 2s infinite; }
+  .status-dot.error { background: var(--red); }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  main {
+    flex: 1;
+    padding: 1.5rem;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto 1fr;
+    gap: 1rem;
+    max-width: 900px;
+    margin: 0 auto;
+    width: 100%;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.25rem;
+  }
+
+  .card-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.65rem;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 0.75rem;
+  }
+
+  /* Config card spans full width */
+  .config-card { grid-column: 1 / -1; }
+
+  .form-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+  }
+
+  .form-group { display: flex; flex-direction: column; gap: 0.35rem; }
+  .form-group.full { grid-column: 1 / -1; }
+
+  label {
+    font-size: 0.75rem;
+    color: var(--muted);
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  input {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.6rem 0.75rem;
+    color: var(--text);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.8rem;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+
+  input:focus { border-color: var(--accent); }
+
+  .btn-row { display: flex; gap: 0.75rem; margin-top: 0.5rem; }
+
+  button {
+    flex: 1;
+    padding: 0.7rem 1rem;
+    border-radius: 8px;
+    border: none;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    letter-spacing: 0.05em;
+    transition: all 0.2s;
+  }
+
+  .btn-connect {
+    background: var(--accent);
+    color: #000;
+  }
+  .btn-connect:hover { filter: brightness(1.1); }
+  .btn-connect:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .btn-disconnect {
+    background: transparent;
+    border: 1px solid var(--red);
+    color: var(--red);
+  }
+  .btn-disconnect:hover { background: var(--red); color: #fff; }
+  .btn-disconnect:disabled { opacity: 0.3; cursor: not-allowed; }
+
+  /* GPS card */
+  .gps-value {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 1.6rem;
+    font-weight: 700;
+    color: var(--accent);
+    line-height: 1;
+    margin-bottom: 0.25rem;
+  }
+
+  .gps-sub {
+    font-size: 0.7rem;
+    color: var(--muted);
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  .gps-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+  }
+
+  .gps-item {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.75rem;
+  }
+
+  /* Tracking toggle */
+  .track-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+  }
+
+  .big-btn {
+    width: 100px; height: 100px;
+    border-radius: 50%;
+    border: 3px solid var(--accent);
+    background: transparent;
+    color: var(--accent);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    cursor: pointer;
+    transition: all 0.3s;
+    flex: none;
+  }
+
+  .big-btn:hover:not(:disabled) {
+    background: var(--accent);
+    color: #000;
+    box-shadow: 0 0 30px rgba(0, 212, 170, 0.4);
+  }
+
+  .big-btn.tracking {
+    border-color: var(--red);
+    color: var(--red);
+    animation: trackPulse 1.5s infinite;
+  }
+
+  .big-btn.tracking:hover {
+    background: var(--red);
+    color: #fff;
+    box-shadow: 0 0 30px rgba(255, 71, 87, 0.4);
+  }
+
+  .big-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+
+  @keyframes trackPulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(255, 71, 87, 0.4); }
+    50% { box-shadow: 0 0 0 12px rgba(255, 71, 87, 0); }
+  }
+
+  .track-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  .updates-count {
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: var(--accent2);
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  /* Log card spans full width */
+  .log-card { grid-column: 1 / -1; }
+
+  .log-box {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    height: 160px;
+    overflow-y: auto;
+    padding: 0.75rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.72rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+
+  .log-entry { display: flex; gap: 0.75rem; }
+  .log-time { color: var(--muted); flex-shrink: 0; }
+  .log-msg { color: var(--text); }
+  .log-msg.success { color: var(--green); }
+  .log-msg.error { color: var(--red); }
+  .log-msg.warn { color: var(--warn); }
+
+  @media (max-width: 600px) {
+    main { grid-template-columns: 1fr; }
+    .config-card, .log-card { grid-column: 1; }
+    .form-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">BUS<span>//</span>TRACK <span style="color:var(--accent2)">DRIVER</span></div>
+  <div class="status-pill">
+    <div class="status-dot" id="statusDot"></div>
+    <span id="statusText">DISCONNECTED</span>
+  </div>
+</header>
+
+<main>
+  <!-- Config -->
+  <div class="card config-card">
+    <div class="card-label">Connection Config</div>
+    <div class="form-grid">
+      <div class="form-group">
+        <label>Server URL</label>
+        <input id="serverUrl" value="ws://localhost:8080/api/v1/ws/driver" placeholder="ws://..."/>
+      </div>
+      <div class="form-group">
+        <label>Trip ID</label>
+        <input id="tripId" placeholder="paste trip UUID"/>
+      </div>
+      <div class="form-group full">
+        <label>Driver JWT Token</label>
+        <input id="token" placeholder="paste your driver access_token"/>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="btn-connect" id="btnConnect" onclick="connect()">CONNECT</button>
+      <button class="btn-disconnect" id="btnDisconnect" onclick="disconnect()" disabled>DISCONNECT</button>
+    </div>
+  </div>
+
+  <!-- GPS -->
+  <div class="card">
+    <div class="card-label">GPS Position</div>
+    <div class="gps-grid">
+      <div class="gps-item">
+        <div class="gps-sub">LATITUDE</div>
+        <div class="gps-value" id="dispLat">--</div>
+      </div>
+      <div class="gps-item">
+        <div class="gps-sub">LONGITUDE</div>
+        <div class="gps-value" id="dispLng">--</div>
+      </div>
+      <div class="gps-item">
+        <div class="gps-sub">SPEED (km/h)</div>
+        <div class="gps-value" id="dispSpeed" style="color:var(--accent2)">--</div>
+      </div>
+      <div class="gps-item">
+        <div class="gps-sub">HEADING (°)</div>
+        <div class="gps-value" id="dispHeading" style="color:var(--warn)">--</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tracking toggle -->
+  <div class="card track-card">
+    <div class="card-label" style="align-self:flex-start">Live Tracking</div>
+    <button class="big-btn" id="btnTrack" onclick="toggleTracking()" disabled>START</button>
+    <div class="track-label">
+      Updates sent: <span class="updates-count" id="updateCount">0</span>
+    </div>
+  </div>
+
+  <!-- Log -->
+  <div class="card log-card">
+    <div class="card-label">Activity Log</div>
+    <div class="log-box" id="logBox"></div>
+  </div>
+</main>
+
+<script>
+  let ws = null;
+  let watchId = null;
+  let updateCount = 0;
+  let isTracking = false;
+
+  function log(msg, type = '') {
+    const box = document.getElementById('logBox');
+    const now = new Date().toLocaleTimeString('en', { hour12: false });
+    const entry = document.createElement('div');
+    entry.className = 'log-entry';
+    entry.innerHTML = `<span class="log-time">${now}</span><span class="log-msg ${type}">${msg}</span>`;
+    box.appendChild(entry);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function setStatus(state) {
+    const dot = document.getElementById('statusDot');
+    const text = document.getElementById('statusText');
+    dot.className = 'status-dot ' + (state === 'connected' ? 'connected' : state === 'error' ? 'error' : '');
+    text.textContent = state.toUpperCase();
+  }
+
+  function connect() {
+    const serverUrl = document.getElementById('serverUrl').value.trim();
+    const tripId = document.getElementById('tripId').value.trim();
+    const token = document.getElementById('token').value.trim();
+
+    if (!tripId || !token) {
+      log('Trip ID and Token are required', 'error');
+      return;
+    }
+
+    const url = `${serverUrl}/${tripId}?token=${token}`;
+    log(`Connecting to ${url.substring(0, 60)}...`);
+
+    ws = new WebSocket(url);
+
+    ws.onopen = () => {
+      setStatus('connected');
+      log('WebSocket connected!', 'success');
+      document.getElementById('btnConnect').disabled = true;
+      document.getElementById('btnDisconnect').disabled = false;
+      document.getElementById('btnTrack').disabled = false;
+    };
+
+    ws.onmessage = (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (msg.type === 'ping') return; // ignore pings
+        if (msg.type === 'error') {
+          log(`Server error: ${msg.data?.error}`, 'error');
+        } else {
+          log(`Server: ${JSON.stringify(msg.data)}`, 'warn');
+        }
+      } catch (_) {
+        log(`Server: ${e.data}`);
+      }
+    };
+
+    ws.onerror = () => {
+      setStatus('error');
+      log('WebSocket error', 'error');
+    };
+
+    ws.onclose = () => {
+      setStatus('disconnected');
+      log('WebSocket disconnected');
+      document.getElementById('btnConnect').disabled = false;
+      document.getElementById('btnDisconnect').disabled = true;
+      document.getElementById('btnTrack').disabled = true;
+      if (isTracking) stopTracking();
+    };
+  }
+
+  function disconnect() {
+    if (ws) ws.close();
+    if (isTracking) stopTracking();
+  }
+
+  function toggleTracking() {
+    if (isTracking) {
+      stopTracking();
+    } else {
+      startTracking();
+    }
+  }
+
+  function startTracking() {
+    if (!navigator.geolocation) {
+      log('Geolocation not supported by this browser', 'error');
+      return;
+    }
+
+    isTracking = true;
+    const btn = document.getElementById('btnTrack');
+    btn.textContent = 'STOP';
+    btn.classList.add('tracking');
+    log('GPS tracking started — requesting location...', 'success');
+
+    watchId = navigator.geolocation.watchPosition(
+      onPosition,
+      onGeoError,
+      {
+        enableHighAccuracy: true,
+        maximumAge: 0,
+        timeout: 10000
+      }
+    );
+  }
+
+  function stopTracking() {
+    isTracking = false;
+    if (watchId !== null) {
+      navigator.geolocation.clearWatch(watchId);
+      watchId = null;
+    }
+    const btn = document.getElementById('btnTrack');
+    btn.textContent = 'START';
+    btn.classList.remove('tracking');
+    log('GPS tracking stopped', 'warn');
+  }
+
+  function onPosition(pos) {
+    const { latitude, longitude, speed, heading, accuracy } = pos.coords;
+
+    // Update display
+    document.getElementById('dispLat').textContent = latitude.toFixed(6);
+    document.getElementById('dispLng').textContent = longitude.toFixed(6);
+    document.getElementById('dispSpeed').textContent = speed ? (speed * 3.6).toFixed(1) : '0.0';
+    document.getElementById('dispHeading').textContent = heading ? heading.toFixed(1) : '0.0';
+
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      log('WebSocket not connected — skipping update', 'error');
+      return;
+    }
+
+    const payload = {
+      latitude,
+      longitude,
+      speed: speed ? speed * 3.6 : 0,  // convert m/s to km/h
+      heading: heading || 0,
+      accuracy: accuracy || 0,
+      timestamp: new Date().toISOString()
+    };
+
+    ws.send(JSON.stringify(payload));
+    updateCount++;
+    document.getElementById('updateCount').textContent = updateCount;
+    log(`Sent: lat=${latitude.toFixed(5)}, lng=${longitude.toFixed(5)}, speed=${payload.speed.toFixed(1)}km/h`, 'success');
+  }
+
+  function onGeoError(err) {
+    log(`GPS error: ${err.message}`, 'error');
+  }
+</script>
+</body>
+</html>

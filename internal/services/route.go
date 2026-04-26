@@ -31,10 +31,16 @@ type UpdateRouteRequest struct {
 }
 
 type CreateStopRequest struct {
-	Name        string  `json:"name"      validate:"required"`
+	Name        string  `json:"name"        validate:"required"`
 	Description string  `json:"description"`
-	Latitude    float64 `json:"latitude"  validate:"required"`
-	Longitude   float64 `json:"longitude" validate:"required"`
+	Latitude    float64 `json:"latitude"    validate:"required"`
+	Longitude   float64 `json:"longitude"   validate:"required"`
+}
+
+type AddRouteStopRequest struct {
+	StopID            uuid.UUID `json:"stop_id"             validate:"required"`
+	StopSequence      int       `json:"stop_sequence"       validate:"required"`
+	DistanceFromStart float64   `json:"distance_from_start"`
 }
 
 // ─── Route methods ────────────────────────────────────────────────────────────
@@ -109,6 +115,51 @@ func (s *RouteService) DeleteRoute(ctx context.Context, id, operatorID uuid.UUID
 		return ErrRouteNotOwned
 	}
 	return s.routeRepo.Delete(ctx, id)
+}
+
+// AddStopToRoute links an existing stop to a route at a given sequence position.
+func (s *RouteService) AddStopToRoute(ctx context.Context, routeID, operatorID uuid.UUID, req *AddRouteStopRequest) (*models.RouteStop, error) {
+	if req.StopID == uuid.Nil {
+		return nil, errors.New("stop_id is required")
+	}
+	if req.StopSequence <= 0 {
+		return nil, errors.New("stop_sequence must be greater than 0")
+	}
+
+	// Verify route exists and belongs to this operator
+	route, err := s.routeRepo.GetByID(ctx, routeID)
+	if err != nil {
+		return nil, ErrRouteNotFound
+	}
+	if route.OperatorID != operatorID {
+		return nil, ErrRouteNotOwned
+	}
+
+	// Verify stop exists
+	if _, err := s.stopRepo.GetByID(ctx, req.StopID); err != nil {
+		return nil, ErrStopNotFound
+	}
+
+	routeStop := &models.RouteStop{
+		ID:                uuid.New(),
+		RouteID:           routeID,
+		StopID:            req.StopID,
+		StopSequence:      req.StopSequence,
+		DistanceFromStart: req.DistanceFromStart,
+	}
+
+	if err := s.routeRepo.CreateRouteStop(ctx, routeStop); err != nil {
+		return nil, fmt.Errorf("adding stop to route: %w", err)
+	}
+	return routeStop, nil
+}
+
+// GetRouteStops returns all stops for a route in sequence order.
+func (s *RouteService) GetRouteStops(ctx context.Context, routeID uuid.UUID) ([]*models.RouteStop, error) {
+	if _, err := s.routeRepo.GetByID(ctx, routeID); err != nil {
+		return nil, ErrRouteNotFound
+	}
+	return s.routeRepo.GetRouteStops(ctx, routeID)
 }
 
 // ─── Stop methods ─────────────────────────────────────────────────────────────

@@ -13,6 +13,7 @@ type Services struct {
 	Bus      *BusService
 	Trip     *TripService
 	Location *LocationService
+	Passenger *PassengerService 
 }
 
 func NewServices(
@@ -26,7 +27,21 @@ func NewServices(
 		Route:    NewRouteService(repos.Route, repos.Stop),
 		Bus:      NewBusService(repos.Bus),
 		Trip:     NewTripService(repos.Trip, repos.Bus, repos.Route),
-		Location: NewLocationService(repos.GPS, repos.Trip, redisClient, hub, cfg),
+		Location: NewLocationService(
+			repos.GPS,
+			repos.Trip,
+			repos.Route,
+			repos.Stop,
+			repos.TripStopStatus,
+			redisClient,
+			hub,
+			cfg,
+		),
+		Passenger: NewPassengerService( // ← NEW
+			repos.User,
+			repos.Passenger,
+			repos.Route,
+		),
 	}
 }
 
@@ -39,10 +54,7 @@ func NewAuthService(
 	userRepo repository.UserRepository,
 	operatorRepo repository.OperatorRepository,
 ) *AuthService {
-	return &AuthService{
-		userRepo:     userRepo,
-		operatorRepo: operatorRepo,
-	}
+	return &AuthService{userRepo: userRepo, operatorRepo: operatorRepo}
 }
 
 type RouteService struct {
@@ -54,10 +66,7 @@ func NewRouteService(
 	routeRepo repository.RouteRepository,
 	stopRepo repository.StopRepository,
 ) *RouteService {
-	return &RouteService{
-		routeRepo: routeRepo,
-		stopRepo:  stopRepo,
-	}
+	return &RouteService{routeRepo: routeRepo, stopRepo: stopRepo}
 }
 
 type BusService struct {
@@ -79,33 +88,38 @@ func NewTripService(
 	busRepo repository.BusRepository,
 	routeRepo repository.RouteRepository,
 ) *TripService {
-	return &TripService{
-		tripRepo:  tripRepo,
-		busRepo:   busRepo,
-		routeRepo: routeRepo,
-	}
+	return &TripService{tripRepo: tripRepo, busRepo: busRepo, routeRepo: routeRepo}
 }
 
 type LocationService struct {
-	gpsRepo  repository.GPSRepository
-	tripRepo repository.TripRepository
-	redis    *redis.Client
-	hub      *websocket.Hub
-	cfg      *config.Config
+	gpsRepo   repository.GPSRepository
+	tripRepo  repository.TripRepository
+	routeRepo repository.RouteRepository
+	stopRepo  repository.StopRepository
+	tssRepo   repository.TripStopStatusRepository
+	redis     *redis.Client
+	hub       *websocket.Hub
+	cfg       *config.Config
 }
 
 func NewLocationService(
 	gpsRepo repository.GPSRepository,
 	tripRepo repository.TripRepository,
+	routeRepo repository.RouteRepository,
+	stopRepo repository.StopRepository,
+	tssRepo repository.TripStopStatusRepository,
 	redisClient *redis.Client,
 	hub *websocket.Hub,
 	cfg *config.Config,
 ) *LocationService {
 	return &LocationService{
-		gpsRepo:  gpsRepo,
-		tripRepo: tripRepo,
-		redis:    redisClient,
-		hub:      hub,
-		cfg:      cfg,
+		gpsRepo:   gpsRepo,
+		tripRepo:  tripRepo,
+		routeRepo: routeRepo,
+		stopRepo:  stopRepo,
+		tssRepo:   tssRepo,
+		redis:     redisClient,
+		hub:       hub,
+		cfg:       cfg,
 	}
 }

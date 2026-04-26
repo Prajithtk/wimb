@@ -8,7 +8,9 @@ import (
 	"github.com/gofiber/fiber/v2"
 	fiberws "github.com/gofiber/websocket/v2"
 	"github.com/google/uuid"
+	"github.com/yourusername/bus-tracking-platform/internal/middleware"
 	"github.com/yourusername/bus-tracking-platform/internal/models"
+	"github.com/yourusername/bus-tracking-platform/internal/repository"
 	"github.com/yourusername/bus-tracking-platform/internal/services"
 	"github.com/yourusername/bus-tracking-platform/internal/websocket"
 	"github.com/yourusername/bus-tracking-platform/pkg/auth"
@@ -18,14 +20,37 @@ type Handlers struct {
 	services   *services.Services
 	jwtManager *auth.JWTManager
 	wsHub      *websocket.Hub
+	repos      *repository.Repositories // ← NEW: needed for paginated list handlers
 }
 
-func NewHandlers(services *services.Services, jwtManager *auth.JWTManager, wsHub *websocket.Hub) *Handlers {
+func NewHandlers(
+	services *services.Services,
+	jwtManager *auth.JWTManager,
+	wsHub *websocket.Hub,
+	repos *repository.Repositories, // ← NEW
+) *Handlers {
 	return &Handlers{
 		services:   services,
 		jwtManager: jwtManager,
 		wsHub:      wsHub,
+		repos:      repos,
 	}
+}
+
+// ─── Request types ────────────────────────────────────────────────────────────
+
+type RegisterRequest struct {
+	Email       string          `json:"email"        validate:"required,email"`
+	Password    string          `json:"password"     validate:"required,min=8,max=72"`
+	Name        string          `json:"name"         validate:"required,min=2,max=100"`
+	Phone       string          `json:"phone"        validate:"required"`
+	Role        models.UserRole `json:"role"         validate:"required,oneof=operator driver passenger"`
+	CompanyName string          `json:"company_name"`
+}
+
+type LoginRequest struct {
+	Email    string `json:"email"    validate:"required,email"`
+	Password string `json:"password" validate:"required"`
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -51,6 +76,36 @@ func (h *Handlers) operatorIDFromCtx(c *fiber.Ctx) (uuid.UUID, bool) {
 	return *user.OperatorID, true
 }
 
+// userFromCtx fetches the full User object for the authenticated user.
+// Used when we need role information beyond what user_id alone provides.
+func (h *Handlers) userFromCtx(c *fiber.Ctx) (*models.User, bool) {
+	userID, ok := c.Locals("user_id").(uuid.UUID)
+	if !ok {
+		c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Invalid user authentication"})
+		return nil, false
+	}
+	user, err := h.services.Auth.GetUserByID(c.Context(), userID)
+	if err != nil {
+		c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to get user info"})
+		return nil, false
+	}
+	return user, true
+}
+
+// optionalUserFromCtx returns the authenticated user if a token was provided,
+// or nil (no error) if the request is unauthenticated (public routes).
+func (h *Handlers) optionalUserFromCtx(c *fiber.Ctx) *models.User {
+    userID, ok := c.Locals("user_id").(uuid.UUID)
+    if !ok {
+        return nil
+    }
+    user, err := h.services.Auth.GetUserByID(c.Context(), userID)
+    if err != nil {
+        return nil
+    }
+    return user
+}
+
 func parseUUIDParam(c *fiber.Ctx, param string) (uuid.UUID, error) {
 	id, err := uuid.Parse(c.Params(param))
 	if err != nil {
@@ -62,22 +117,14 @@ func parseUUIDParam(c *fiber.Ctx, param string) (uuid.UUID, error) {
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
 func (h *Handlers) Register(c *fiber.Ctx) error {
-	var req struct {
-		Email       string          `json:"email"`
-		Password    string          `json:"password"`
-		Name        string          `json:"name"`
-		Phone       string          `json:"phone"`
-		Role        models.UserRole `json:"role"`
-		CompanyName string          `json:"company_name"`
+	var req RegisterRequest
+	if err := middleware.ValidateBody(c, &req); err != nil {
+		return err
 	}
 
-	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request body"})
-	}
-
-	if req.Email == "" || req.Password == "" || req.Name == "" || req.Role == "" {
+	if req.Role == models.RoleOperator && req.CompanyName == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Email, password, name, and role are required",
+			"error": "company_name is required for operator registration",
 		})
 	}
 
@@ -101,17 +148,9 @@ func (h *Handlers) Register(c *fiber.Ctx) error {
 }
 
 func (h *Handlers) Login(c *fiber.Ctx) error {
-	var req struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
-	}
-
-	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request body"})
-	}
-
-	if req.Email == "" || req.Password == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Email and password are required"})
+	var req LoginRequest
+	if err := middleware.ValidateBody(c, &req); err != nil {
+		return err
 	}
 
 	user, err := h.services.Auth.Login(c.Context(), req.Email, req.Password)
@@ -132,18 +171,31 @@ func (h *Handlers) Login(c *fiber.Ctx) error {
 }
 
 func (h *Handlers) RefreshToken(c *fiber.Ctx) error {
-	return c.JSON(fiber.Map{"message": "Refresh token endpoint - to be implemented"})
+	var req struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request body"})
+	}
+
+	if req.RefreshToken == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "refresh_token is required"})
+	}
+
+	tokens, err := h.services.Auth.RefreshToken(c.Context(), req.RefreshToken, h.jwtManager)
+	if err != nil {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	return c.JSON(fiber.Map{
+		"access_token":  tokens.AccessToken,
+		"refresh_token": tokens.RefreshToken,
+	})
 }
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
-
-func (h *Handlers) GetRoutes(c *fiber.Ctx) error {
-	routes, err := h.services.Route.GetAllRoutes(c.Context())
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch routes"})
-	}
-	return c.JSON(fiber.Map{"routes": routes})
-}
+// NOTE: GetRoutes is now in list_handlers.go (paginated version).
 
 func (h *Handlers) GetRoute(c *fiber.Ctx) error {
 	id, err := parseUUIDParam(c, "id")
@@ -216,14 +268,7 @@ func (h *Handlers) DeleteRoute(c *fiber.Ctx) error {
 }
 
 // ─── Stops ────────────────────────────────────────────────────────────────────
-
-func (h *Handlers) GetStops(c *fiber.Ctx) error {
-	stops, err := h.services.Route.GetAllStops(c.Context())
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch stops"})
-	}
-	return c.JSON(fiber.Map{"stops": stops})
-}
+// NOTE: GetStops is now in list_handlers.go (paginated version).
 
 func (h *Handlers) GetStop(c *fiber.Ctx) error {
 	id, err := parseUUIDParam(c, "id")
@@ -248,6 +293,18 @@ func (h *Handlers) CreateStop(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.Status(fiber.StatusCreated).JSON(stop)
+}
+
+func (h *Handlers) GetStopStatuses(c *fiber.Ctx) error {
+	tripID, err := parseUUIDParam(c, "id")
+	if err != nil {
+		return nil
+	}
+	statuses, err := h.services.Location.GetStopStatuses(c.Context(), tripID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch stop statuses"})
+	}
+	return c.JSON(fiber.Map{"stops": statuses})
 }
 
 // ─── Buses ────────────────────────────────────────────────────────────────────
@@ -335,6 +392,7 @@ func (h *Handlers) DeleteBus(c *fiber.Ctx) error {
 }
 
 // ─── Trips ────────────────────────────────────────────────────────────────────
+// NOTE: GetTrips (paginated+filtered) is now in list_handlers.go.
 
 func (h *Handlers) GetActiveTrips(c *fiber.Ctx) error {
 	trips, err := h.services.Trip.GetActiveTrips(c.Context())
@@ -447,7 +505,6 @@ func (h *Handlers) CancelTrip(c *fiber.Ctx) error {
 
 // ─── GPS (REST) ───────────────────────────────────────────────────────────────
 
-// GetLatestLocation returns the cached latest location for a trip.
 func (h *Handlers) GetLatestLocation(c *fiber.Ctx) error {
 	tripID, err := parseUUIDParam(c, "id")
 	if err != nil {
@@ -460,7 +517,6 @@ func (h *Handlers) GetLatestLocation(c *fiber.Ctx) error {
 	return c.JSON(loc)
 }
 
-// GetLocationTrail returns the last 100 GPS points for a trip.
 func (h *Handlers) GetLocationTrail(c *fiber.Ctx) error {
 	tripID, err := parseUUIDParam(c, "id")
 	if err != nil {
@@ -473,10 +529,43 @@ func (h *Handlers) GetLocationTrail(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"locations": locations})
 }
 
+func (h *Handlers) GetRouteStops(c *fiber.Ctx) error {
+	routeID, err := parseUUIDParam(c, "id")
+	if err != nil {
+		return nil
+	}
+	stops, err := h.services.Route.GetRouteStops(c.Context(), routeID)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Route not found"})
+	}
+	return c.JSON(fiber.Map{"stops": stops})
+}
+
+func (h *Handlers) AddRouteStop(c *fiber.Ctx) error {
+	routeID, err := parseUUIDParam(c, "id")
+	if err != nil {
+		return nil
+	}
+
+	operatorID, ok := h.operatorIDFromCtx(c)
+	if !ok {
+		return nil
+	}
+
+	var req services.AddRouteStopRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request body"})
+	}
+
+	routeStop, err := h.services.Route.AddStopToRoute(c.Context(), routeID, operatorID, &req)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.Status(fiber.StatusCreated).JSON(routeStop)
+}
+
 // ─── WebSocket ────────────────────────────────────────────────────────────────
 
-// DriverWebSocket handles the driver's GPS stream.
-// URL: /api/v1/ws/driver/:trip_id?token=<jwt>
 func (h *Handlers) DriverWebSocket(c *fiberws.Conn) {
 	defer c.Close()
 
@@ -486,7 +575,6 @@ func (h *Handlers) DriverWebSocket(c *fiberws.Conn) {
 		return
 	}
 
-	// WebSocket auth via query param (browsers can't send WS headers)
 	token := c.Query("token")
 	if token == "" {
 		writeWSError(c, "Missing token")
@@ -538,8 +626,6 @@ func (h *Handlers) DriverWebSocket(c *fiberws.Conn) {
 	}
 }
 
-// PassengerWebSocket handles passenger subscriptions to a route's live updates.
-// URL: /api/v1/ws/passenger/:route_id?token=<jwt>
 func (h *Handlers) PassengerWebSocket(c *fiberws.Conn) {
 	defer c.Close()
 
@@ -572,7 +658,6 @@ func (h *Handlers) PassengerWebSocket(c *fiberws.Conn) {
 	h.wsHub.RegisterClient(client)
 	defer h.wsHub.UnregisterClient(client)
 
-	// Send welcome confirmation
 	welcomeMsg, _ := json.Marshal(models.WSMessage{
 		Type:      models.WSTypeTripUpdate,
 		Data:      fiber.Map{"subscribed": true, "route_id": routeID},
@@ -580,7 +665,6 @@ func (h *Handlers) PassengerWebSocket(c *fiberws.Conn) {
 	})
 	c.WriteMessage(fiberws.TextMessage, welcomeMsg)
 
-	// WritePump sends outgoing broadcasts; blocks until connection closes
 	client.WritePump()
 }
 
